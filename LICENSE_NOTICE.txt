@@ -1,0 +1,6 @@
+No license has been selected in this prepared source snapshot.
+
+Before making the GitHub repository public, replace this notice with the
+license approved by the authors/institution, for example MIT, BSD-3-Clause,
+Apache-2.0, or another journal/institution-approved open-source license.
+
