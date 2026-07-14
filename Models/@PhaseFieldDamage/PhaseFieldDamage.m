@@ -56,10 +56,15 @@ classdef PhaseFieldDamage < BaseModel
             obj.dofSpace = physics.dofSpace;
             
             %% create relevant dofs
-            [obj.dofTypeIndices, stp]  = obj.dofSpace.getDofType({"dx","dy","phi","CL"});
+            if inputs.GDegrade == 0
+                [obj.dofTypeIndices, stp]  = obj.dofSpace.getDofType({"dx","dy","phi"});
+                obj.CL_step = 0;
+            else
+                [obj.dofTypeIndices, stp]  = obj.dofSpace.getDofType({"dx","dy","phi","CL"});
+                obj.CL_step = stp(4);
+            end
 			obj.dx_Step = stp(1);
 			obj.phi_step = stp(3);
-			obj.CL_step = stp(4);
             obj.dofSpace.addDofs(obj.dofTypeIndices, obj.mesh.GetAllNodesForGroup(obj.myGroupIndex));
             
             %% constuct plane-strain elastic stiffness matrix
@@ -170,7 +175,7 @@ classdef PhaseFieldDamage < BaseModel
 
 				SVec = physics.StateVec;
 
-            	parfor n_el=1:size(obj.mesh.Elementgroups{obj.myGroupIndex}.Elems, 1)
+            	for n_el=1:size(obj.mesh.Elementgroups{obj.myGroupIndex}.Elems, 1)
                 	Elem_Nodes = obj.mesh.getNodes(obj.myGroupIndex, n_el);
                 	[N, G, w] = obj.mesh.getVals(obj.myGroupIndex, n_el);
 
@@ -178,13 +183,11 @@ classdef PhaseFieldDamage < BaseModel
                 	dofsY = obj.dofSpace.getDofIndices(obj.dofTypeIndices(2), Elem_Nodes);
                 	dofsXY = [dofsX; dofsY];
 					dofsPhi = obj.dofSpace.getDofIndices(obj.dofTypeIndices(3), Elem_Nodes);
-					dofsCL = obj.dofSpace.getDofIndices(obj.dofTypeIndices(4), Elem_Nodes);
 
                 	X = SVec{obj.dx_Step}(dofsX);
                 	Y = SVec{obj.dx_Step}(dofsY);
                 	XY = [X;Y];
 					PHI = SVec{obj.phi_step}(dofsPhi);
-					CL = SVec{obj.CL_step}(dofsCL);
 
                 	f_el = zeros(length(dofsXY), 1);
                 	K_el = zeros(length(dofsXY));
@@ -233,7 +236,7 @@ classdef PhaseFieldDamage < BaseModel
 				HNew = zeros(size(obj.Hist,1),size(obj.Hist,2));
 				
 				fraccheck = 0;
-            	parfor n_el=1:size(obj.mesh.Elementgroups{obj.myGroupIndex}.Elems, 1)     %parfor
+            	for n_el=1:size(obj.mesh.Elementgroups{obj.myGroupIndex}.Elems, 1)
                 	Elem_Nodes = obj.mesh.getNodes(obj.myGroupIndex, n_el);
                 	[N, G, w] = obj.mesh.getVals(obj.myGroupIndex, n_el);
 
@@ -241,30 +244,46 @@ classdef PhaseFieldDamage < BaseModel
                 	dofsY = obj.dofSpace.getDofIndices(obj.dofTypeIndices(2), Elem_Nodes);
                 	dofsXY = [dofsX; dofsY];
 					dofsPhi = obj.dofSpace.getDofIndices(obj.dofTypeIndices(3), Elem_Nodes);
-					dofsCL = obj.dofSpace.getDofIndices(obj.dofTypeIndices(4), Elem_Nodes);
+					if obj.GDegrade == 0
+						dofsCL = [];
+					else
+						dofsCL = obj.dofSpace.getDofIndices(obj.dofTypeIndices(4), Elem_Nodes);
+					end
 
                 	X = SVec{obj.dx_Step}(dofsX);
                 	Y = SVec{obj.dx_Step}(dofsY);
-                	XY = [X;Y];
+					XY = [X;Y];
 					PHI = SVec{obj.phi_step}(dofsPhi);
-					CL = SVec{obj.CL_step}(dofsCL);
+					if obj.GDegrade == 0
+						CL = [];
+					else
+						CL = SVec{obj.CL_step}(dofsCL);
+					end
 
                 	f_el = zeros(length(dofsPhi), 1);
                 	K_el = zeros(length(dofsPhi));
                 	for ip=1:maxIP
-						gamma = 1/(2*obj.l)*(N(ip,:)*PHI)^2+obj.l/2*((squeeze(G(ip,:,:))'*PHI)'*(squeeze(G(ip,:,:))'*PHI));
+						Ni = N(ip,:);
+						Gi = reshape(G(ip,:,:), size(G,2), size(G,3));
+						gradPhi = Gi' * PHI;
+						GiGiT = Gi * Gi';
+						gamma = 1/(2*obj.l)*(Ni*PHI)^2+obj.l/2*(gradPhi'*gradPhi);
 
 						% resistance
-						f_el = f_el + w(ip)*( N(ip,:)'*N(ip,:)*PHI/(obj.l) ...
-											 + obj.l*squeeze(G(ip,:,:))*squeeze(G(ip,:,:))'*PHI);
+						f_el = f_el + w(ip)*( Ni'*Ni*PHI/(obj.l) ...
+											 + obj.l*GiGiT*PHI);
 
-						K_el = K_el + w(ip)*( N(ip,:)'*N(ip,:)/(obj.l) ...
-											 + obj.l*squeeze(G(ip,:,:))*squeeze(G(ip,:,:))');
+						K_el = K_el + w(ip)*( Ni'*Ni/(obj.l) ...
+											 + obj.l*GiGiT);
 
 						% driving force
                     	B = obj.getB(G(ip,:,:));
                     	strain = B*XY;
-						Gc_loc = obj.Gc * ( 1-obj.GDegrade*max(0,(N(ip,:)*CL/obj.NL)/(N(ip,:)*CL/obj.NL+exp(-obj.gb/obj.T/obj.R))) );
+						if obj.GDegrade == 0
+							Gc_loc = obj.Gc;
+						else
+							Gc_loc = obj.Gc * ( 1-obj.GDegrade*max(0,(N(ip,:)*CL/obj.NL)/(N(ip,:)*CL/obj.NL+exp(-obj.gb/obj.T/obj.R))) );
+						end
 						Energy_el = 0.5*strain'*obj.D_el*strain/Gc_loc;
 
 						dam_fun = (1-obj.kmin)*(1-N(ip,:)*PHI)^2+obj.kmin;

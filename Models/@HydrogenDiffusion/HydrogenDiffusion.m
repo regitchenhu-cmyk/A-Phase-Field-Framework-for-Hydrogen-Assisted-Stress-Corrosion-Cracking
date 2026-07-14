@@ -86,7 +86,7 @@ classdef HydrogenDiffusion < BaseModel
 	
 				CL_sum = 0;
 				CL_max2 = 0;
-				parfor n_el=1:size(obj.mesh.Elementgroups{obj.myGroupIndex}.Elems, 1)
+				for n_el=1:size(obj.mesh.Elementgroups{obj.myGroupIndex}.Elems, 1)
                 	Elem_Nodes = obj.mesh.getNodes(obj.myGroupIndex, n_el);
                 	[N, G, w] = obj.mesh.getVals(obj.myGroupIndex, n_el);
 					G2 = obj.mesh.getG2(obj.myGroupIndex, n_el);
@@ -109,35 +109,43 @@ classdef HydrogenDiffusion < BaseModel
                 	K_cu = zeros(length(dofsCL), length(dofsXY));
                 	K_cc = zeros(length(dofsCL));
 					for ip=1:length(w)
+						Ni = N(ip,:);
+						Gi = reshape(G(ip,:,:), size(G,2), size(G,3));
+						GiGiT = Gi * Gi';
                     	%% capacity term
-                    	q_el = q_el + w(ip) * N(ip,:)'*N(ip,:)*(CL-CLOld)/dt;
-                    	K_cc = K_cc + w(ip) * N(ip,:)'*N(ip,:)/dt;
+                    	q_el = q_el + w(ip) * Ni'*Ni*(CL-CLOld)/dt;
+                    	K_cc = K_cc + w(ip) * Ni'*Ni/dt;
 
 						%% capacity term (traps)
-						dNTdC = obj.NT/obj.NL*exp(-obj.gb/obj.R_const/obj.T_const)/((max(0,N(ip,:)*CL)/obj.NL+exp(-obj.gb/obj.R_const/obj.T_const))^2);
-						dNTdC_dC = -2*obj.NT/obj.NL^2*exp(-obj.gb/obj.R_const/obj.T_const)/((max(0,N(ip,:)*CL)/obj.NL+exp(-obj.gb/obj.R_const/obj.T_const))^3);
-						q_el = q_el + w(ip) * N(ip,:)'*dNTdC*N(ip,:)*(CL-CLOld)/dt;
-						K_cc = K_cc + w(ip) * N(ip,:)'*dNTdC*N(ip,:)/dt + N(ip,:)'*dNTdC_dC*N(ip,:)*(N(ip,:)*(CL-CLOld))/dt;
+						NCL = max(0,Ni*CL);
+						expTrap = exp(-obj.gb/obj.R_const/obj.T_const);
+						dNTdC = obj.NT/obj.NL*expTrap/((NCL/obj.NL+expTrap)^2);
+						dNTdC_dC = -2*obj.NT/obj.NL^2*expTrap/((NCL/obj.NL+expTrap)^3);
+						q_el = q_el + w(ip) * Ni'*dNTdC*Ni*(CL-CLOld)/dt;
+						K_cc = K_cc + w(ip) * Ni'*dNTdC*Ni/dt + Ni'*dNTdC_dC*Ni*(Ni*(CL-CLOld))/dt;
 
 	
                     	%% hydraulic stress driven  
 						pfx = obj.young/(3*(1-2*obj.poisson));
                     	Bstar = obj.getBstar(G2(ip,:,:));
-						BLine = [squeeze(G(ip,:,1)) squeeze(G(ip,:,2))];
-                    	dsh = pfx*((1-obj.kmin)*(1-N(ip,:)*PHI)^2+obj.kmin)*Bstar*XY ...
-						    - pfx*(2*(1-obj.kmin)*(1-N(ip,:)*PHI)*squeeze(G(ip,:,:))'*PHI)*(BLine*XY);
+						BLine = [Gi(:,1)' Gi(:,2)'];
+						phiFactor = 1 - Ni*PHI;
+                    	dsh = pfx*((1-obj.kmin)*phiFactor^2+obj.kmin)*Bstar*XY ...
+						    - pfx*(2*(1-obj.kmin)*phiFactor*(Gi'*PHI))*(BLine*XY);
 	
- 						q_el = q_el - w(ip)*obj.DL*obj.VH_const/obj.R_const/obj.T_const * squeeze(G(ip,:,:)) * dsh *max(0,(N(ip,:)*CL));
- 						K_cc = K_cc - w(ip)*obj.DL*obj.VH_const/obj.R_const/obj.T_const * (squeeze(G(ip,:,:)) * dsh) *N(ip,:);
+ 						q_el = q_el - w(ip)*obj.DL*obj.VH_const/obj.R_const/obj.T_const * Gi * dsh * NCL;
+ 						K_cc = K_cc - w(ip)*obj.DL*obj.VH_const/obj.R_const/obj.T_const * (Gi * dsh) * Ni;
 						%K_cu = K_cu - w(ip)*obj.DL*obj.VH_const/obj.R_const/obj.T_const * squeeze(G(ip,:,:)) * pfx*Bstar*max(0,(N(ip,:)*CL));
 	
                     	%% diffusion driven
-                    	q_el = q_el + w(ip)*obj.DL*(1/max(1e-20,(1-max(0,N(ip,:)*CL)/obj.NL)))*squeeze(G(ip,:,:))*squeeze(G(ip,:,:))'*CL;
-                    	K_cc = K_cc + w(ip)*obj.DL*(1/max(1e-20,(1-max(0,N(ip,:)*CL)/obj.NL)))*squeeze(G(ip,:,:))*squeeze(G(ip,:,:))' ....
-						        	+ w(ip)*obj.DL*(1/max(1e-20,(1-max(0,N(ip,:)*CL)/obj.NL))^2)*squeeze(G(ip,:,:))*((squeeze(G(ip,:,:))'*CL)*N(ip,:))/obj.NL;  %THIS TERM WAS *0
+						mobility = 1/max(1e-20,(1-NCL/obj.NL));
+						gradCL = Gi' * CL;
+                    	q_el = q_el + w(ip)*obj.DL*mobility*Gi*gradCL;
+                    	K_cc = K_cc + w(ip)*obj.DL*mobility*GiGiT ....
+						        	+ w(ip)*obj.DL*mobility^2*Gi*(gradCL*Ni)/obj.NL;  %THIS TERM WAS *0
 	
-						CL_sum = CL_sum + w(ip)*N(ip,:)*CL;
-						CL_max2 = max(CL_max2, N(ip,:)*CL);
+						CL_sum = CL_sum + w(ip)*Ni*CL;
+						CL_max2 = max(CL_max2, Ni*CL);
 					end
 	
 %                 	[dofmatxloc,dofmatyloc] = ndgrid(dofsCL,dofsXY);
