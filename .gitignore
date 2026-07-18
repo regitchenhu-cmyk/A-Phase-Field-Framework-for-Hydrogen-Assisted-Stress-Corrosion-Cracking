@@ -1,0 +1,22 @@
+# MATLAB generated files
+*.asv
+*.m~
+*.autosave
+
+# Simulation outputs
+Results_Sweep/
+Figures_Paper/
+*.mat
+
+# Logs and local scratch
+*.log
+*.tmp
+*.bak
+*.BAK
+
+# Manuscripts and peer-review documents should not be committed here
+*.doc
+*.docx
+*.pdf
+~$*
+

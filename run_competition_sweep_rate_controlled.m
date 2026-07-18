@@ -1,5 +1,6 @@
-function run_competition_sweep_rate_controlled(run_sims)
+function run_competition_sweep_rate_controlled(run_sims, case_filter)
 if nargin < 1, run_sims = true; end
+if nargin < 2, case_filter = ''; end
 %RUN_COMPETITION_SWEEP_RATE_CONTROLLED Revised IJHE competition sweep.
 %   Lambda = tau_D / tau_sigma, with tau_D = L^2 / DL and L = 2 mm from
 %   the charged left boundary to the initial crack tip.
@@ -43,7 +44,7 @@ base.ipcount1D = 4;
 base.young    = 200e9;
 base.poisson  = 0.3;
 base.kmin     = 1e-10;
-% Gc = 50 J/m^2锛孉T2鍏紡: sigma_c = sqrt(3*E*Gc/(8*l)) = 122 MPa锛宔ps_c = 6.12e-4
+% Gc = 50 J/m^2锛孉T2鍏紡: sigma_c = sqrt(27*E*Gc/(256*l)) = 65 MPa (AT2; the 3/8 form is AT1)锛宔ps_c = 6.12e-4
 % 姘㈤檷瑙ｅ悗(CL0=50, theta=0.917): Gc_eff=8.7 J/m^2, eps_c_H=2.56e-4
 % 鏈夋晥绐楀彛: [eps_c_H, eps_c]*Ly = [0.013, 0.031] mm 鈫?鍙栦腑鐐?u=0.022mm
 base.Gc       = 50;       % [J/m^2]锛岀洿鎺ユ寚瀹氾紙鍘熻嚜鍔ㄨ绠楀叕寮忕粰鍑?e7 J/m^2锛屽畬鍏ㄩ敊璇級
@@ -89,14 +90,14 @@ sweepB.DL         = 1e-9;
 addpath(genpath('./Models'))
 addpath(genpath('./Shapes'))
 
-outroot = './Results_Sweep';
+outroot = './Results_Sweep_a0_2mm';   % corrected geometry: true 2 mm edge pre-crack
 figdir  = char(fullfile(outroot, 'figures'));
 mkdir(outroot);
 mkdir(figdir);
 
 % 璁＄畻涓寸晫搴斿彉鍜岀壒寰佹椂闂?
 % sigma_c 鐢?base.Gc 鐩存帴璁＄畻锛圓T2鍏紡锛?
-base.sigma_c = sqrt(base.young * base.Gc * 3 / (8 * base.l));
+base.sigma_c = sqrt(base.young * base.Gc * 27 / (256 * base.l));  % AT2 homogeneous peak stress (Tanne et al. 2018): sqrt(27 E Gc /256 l) = 65.0 MPa
 
 % Diffusion length for initiation: hydrogen source boundary to initial crack tip.
 base.L_diff   = base.Lx * base.a0_frac;  % = 2 mm, hydrogen source to initial crack tip.
@@ -197,6 +198,12 @@ if RUN_SIMS
         all_cases{end+1} = p;
     end
 
+    if ~isempty(case_filter)
+        keep = cellfun(@(p) contains(p.label, case_filter), all_cases);
+        all_cases = all_cases(keep);
+        fprintf('[filter] "%s" -> %d case(s)\n', case_filter, numel(all_cases));
+    end
+
     n_cases = length(all_cases);
     fprintf('\n鍏?%d 涓畻渚嬪緟杩愯\n', n_cases);
 
@@ -212,9 +219,10 @@ if RUN_SIMS
     % 娉ㄦ剰锛氱畻渚嬪唴閮ㄧ殑 parfor(threads) 涓庡灞?parpool(processes) 涓嶈兘宓屽
     %   鈫?绠椾緥鍐呴儴鏀逛负鍗曠嚎绋嬶紝绠椾緥涔嬮棿鐢ㄨ繘绋嬪苟琛?
     %   鈫?鑻?N_WORKERS=1锛岀畻渚嬪唴閮ㄤ繚鐣?parfor(threads) 鍔犻€?
-    N_WORKERS = 1;   % Local restart: serial case execution is slower but avoids pool stalls.
+    N_WORKERS = 4;   % Process-parallel across cases; per-step checkpoints make crashes recoverable.
 
     if N_WORKERS > 1
+        delete(gcp('nocreate'));
         % 杩涚▼绾у苟琛岋細绠椾緥涔嬮棿骞惰锛岀畻渚嬪唴閮ㄥ崟绾跨▼
         pool = parpool('Processes', N_WORKERS);
         parfor c = 1:n_cases
@@ -307,8 +315,14 @@ function run_single_sim_fast(params, plot_realtime, use_inner_par)
     else
         if isempty(getCurrentTask())
             delete(gcp('nocreate'));
+            % Serial run: let the sparse direct solver use several threads
+            % (implicit multithreading only; no thread pool is created).
+            maxNumCompThreads(8);
+        else
+            % Inside a process worker: limit implicit threads so that
+            % N_WORKERS x threads stays below the physical core count.
+            maxNumCompThreads(5);
         end
-        maxNumCompThreads(1);
     end
 
     if ~restart
@@ -346,6 +360,7 @@ function run_single_sim_fast(params, plot_realtime, use_inner_par)
         physics_in{1}.GDegrade = params.GDegrade;
         physics_in{1}.NL       = params.NL;
         physics_in{1}.gb       = params.gb;
+        physics_in{1}.a0       = params.a0_frac * params.Lx;  % 2 mm edge pre-crack
 
         next_model = 2;
         if ~no_hydrogen_model
@@ -464,6 +479,19 @@ function run_single_sim_fast(params, plot_realtime, use_inner_par)
         error('Top displacement constrainer not found.');
     end
 
+    % ---- Crack-tip probe: node closest to the initial crack tip ----
+    % The initial edge crack runs along y = Ly/2 from x = 0 to x = a0.
+    a0_len = params.a0_frac * params.Lx;
+    y_mid  = max(mesh.Nodes(:,2)) / 2;
+    [~, tip_node] = min((mesh.Nodes(:,1) - a0_len).^2 + (mesh.Nodes(:,2) - y_mid).^2);
+    fprintf('  [tip probe] node %d at (%.3f, %.3f) mm\n', tip_node, ...
+        mesh.Nodes(tip_node,1)*1e3, mesh.Nodes(tip_node,2)*1e3);
+    if ~no_hydrogen_model
+        [tipDofType, tipDofStep] = physics.dofSpace.getDofType({"CL"});
+        tip_CL_dof  = physics.dofSpace.getDofIndices(tipDofType(1), tip_node);
+        tip_CL_step = tipDofStep(1);
+    end
+
     dt_max = params.dt_base * MAX_DT_FACTOR;
     dt_fine_max = params.dt_base * FINE_DT_FACTOR;
     tmr = tic;
@@ -514,7 +542,9 @@ function run_single_sim_fast(params, plot_realtime, use_inner_par)
         if no_hydrogen_model
             CL_tip_vec(end+1) = 0;
         else
-            CL_tip_vec(end+1) = physics.models{2}.CL_max;
+            % Lattice hydrogen concentration at the initial crack-tip node
+            % (NOT the domain maximum, which sits next to the charged boundary).
+            CL_tip_vec(end+1) = physics.StateVec{tip_CL_step}(tip_CL_dof);
         end
 
         fprintf('  Step %d | t=%.2fs | dt=%.2fs | LFrac=%.4fmm\n', ...
@@ -540,6 +570,10 @@ function run_single_sim_fast(params, plot_realtime, use_inner_par)
                 just_cracked = true;
                 fprintf('  *** Initiation! t_crack=%.2fs (%.4fh) -> switch to fine steps ***\n', ...
                     t_crack, t_crack/3600);
+                % Persist the full field state at initiation for contour plots
+                % and local-metric extraction (never deleted, unlike chk_*).
+                fn_ac = char(fullfile(savefolder, 'at_crack_physics.mat'));
+                save(fn_ac, 'mesh','physics','t_crack');
             end
         end
 
@@ -758,9 +792,6 @@ function summary = postprocess_all(outroot, figdir, base, sweepA, sweepB)
         d.LF_end = last_or_nan(d.LFv);
         d.CLavg_end = last_or_nan(d.CLv);
         d.Cmax_end = last_or_nan(d.Cmaxv);
-        if isempty(d.CLtipv)
-            d.CLtipv = d.Cmaxv;
-        end
 
         if ~isnan(d.t_crack) && ~isempty(d.tvec)
             [~,idx] = min(abs(d.tvec - d.t_crack));
@@ -934,28 +965,44 @@ function make_rate_controlled_figures(figdir, base, A, B, B0, blueA, orangeB, gr
     if any(cellfun(@(x) ~isempty(x), B.CLtipv))
         fig2 = figure('Name','RateControlled_CLtip','Color','w','Visible','off', ...
             'Position',[100 100 1120 460]);
+        % Physical-time axes: at fixed DL the transport problem is nearly
+        % loading-rate independent, so the histories should be compared at
+        % the same physical time (NOT at the same t/tmax). Crack markers
+        % show where each loading rate terminates its exposure window.
         subplot(1,2,1); hold on; grid on; box on;
         for i = 1:numel(B.tmax)
             if ~isempty(B.CLtipv{i}) && ~isempty(B.tvec{i})
-                plot(B.tvec{i}/B.tmax(i), B.CLtipv{i}, '-', 'Color', cmB(i+1,:), ...
+                plot(B.tvec{i}/3600, B.CLtipv{i}, '-', 'Color', cmB(i+1,:), ...
                     'LineWidth',1.6,'DisplayName',sprintf('t_{max}=%.3g h',B.tmax_hours(i)));
+                if isfinite(B.t_crack(i))
+                    [~,ic] = min(abs(B.tvec{i} - B.t_crack(i)));
+                    plot(B.tvec{i}(ic)/3600, B.CLtipv{i}(ic), 'o', ...
+                        'Color', cmB(i+1,:), 'MarkerFaceColor', cmB(i+1,:), ...
+                        'MarkerSize',6,'HandleVisibility','off');
+                end
             end
         end
-        xlabel('t / t_{max}');
+        xlabel('t [h]');
         ylabel('C_L^{tip} [mol m^{-3}]');
-        title('Crack-tip hydrogen history');
+        title('Crack-tip hydrogen history (markers: initiation)');
         legend('Location','best','NumColumns',2);
 
         subplot(1,2,2); hold on; grid on; box on;
         for i = 1:numel(B.tmax)
             if ~isempty(B.CLv{i}) && ~isempty(B.tvec{i})
-                plot(B.tvec{i}/B.tmax(i), B.CLv{i}, '-', 'Color', cmB(i+1,:), ...
+                plot(B.tvec{i}/3600, B.CLv{i}, '-', 'Color', cmB(i+1,:), ...
                     'LineWidth',1.6,'DisplayName',sprintf('t_{max}=%.3g h',B.tmax_hours(i)));
+                if isfinite(B.t_crack(i))
+                    [~,ic] = min(abs(B.tvec{i} - B.t_crack(i)));
+                    plot(B.tvec{i}(ic)/3600, B.CLv{i}(ic), 'o', ...
+                        'Color', cmB(i+1,:), 'MarkerFaceColor', cmB(i+1,:), ...
+                        'MarkerSize',6,'HandleVisibility','off');
+                end
             end
         end
-        xlabel('t / t_{max}');
+        xlabel('t [h]');
         ylabel('Mean C_L [mol m^{-3}]');
-        title('Domain-averaged hydrogen history');
+        title('Domain-averaged hydrogen history (markers: initiation)');
         legend('Location','best','NumColumns',2);
         savefig_all(fig2, figdir, 'Fig_rate_controlled_CLtip');
         savefig_all(fig2, figdir, 'Fig_groupB_rate_hydrogen_histories');
@@ -1122,4 +1169,5 @@ function savefig_all(fig, figdir, basename)
     savefig(fig, char(fullfile(figdir,[basename,'.fig'])));
     print(fig, char(fullfile(figdir,[basename,'.png'])),'-dpng','-r300');
     print(fig, char(fullfile(figdir,[basename,'.eps'])),'-depsc','-r300');
+    print(fig, char(fullfile(figdir,[basename,'.svg'])),'-dsvg');
 end

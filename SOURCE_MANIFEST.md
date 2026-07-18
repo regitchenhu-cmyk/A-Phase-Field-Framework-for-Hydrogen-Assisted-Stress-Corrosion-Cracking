@@ -8,6 +8,7 @@ README.md
 LICENSE_NOTICE.txt
 SOURCE_MANIFEST.md
 run_competition_sweep.m
+run_competition_sweep_rate_controlled.m
 generate_paper_figures.m
 @DofSpace/DofSpace.m
 @Mesh/Mesh.m
@@ -30,4 +31,3 @@ Models/@PhaseFieldDamage/PhaseFieldDamage.m
 Shapes/@L3/L3.m
 Shapes/@Q9/Q9.m
 ```
-
