@@ -1,6 +1,3 @@
-No license has been selected in this prepared source snapshot.
-
-Before making the GitHub repository public, replace this notice with the
-license approved by the authors/institution, for example MIT, BSD-3-Clause,
-Apache-2.0, or another journal/institution-approved open-source license.
-
+See LICENSE for the MIT license that covers the software.
+For the source and attribution of the published reference curve used in
+supplementary Figure S1, see data/benchmark/README.md in either R2 archive.
